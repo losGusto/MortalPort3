@@ -1,0 +1,79 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Montar projeto Android
+        run: |
+          for f in settings.gradle build.gradle gradle.properties app-build.gradle AndroidManifest.xml CMakeLists.txt native-lib.cpp App.kt ic_launcher.png ic_launcher_fg.png umk3-release.jks; do
+            if [ ! -f "$f" ]; then echo "FALTA O ARQUIVO: $f"; exit 1; fi
+          done
+          mkdir -p app/src/main/java/com/gustavo/umk3 app/src/main/cpp
+          cp app-build.gradle app/build.gradle
+          cp AndroidManifest.xml app/src/main/AndroidManifest.xml
+          cp CMakeLists.txt native-lib.cpp app/src/main/cpp/
+          cp App.kt app/src/main/java/com/gustavo/umk3/App.kt
+          mkdir -p app/src/main/res/mipmap-xxxhdpi app/src/main/res/drawable-nodpi app/src/main/res/mipmap-anydpi-v26 app/src/main/res/values
+          cp ic_launcher.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cp ic_launcher_fg.png app/src/main/res/drawable-nodpi/ic_launcher_fg.png
+          cat > app/src/main/res/values/ic_colors.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_bg">#0B0B12</color>
+          </resources>
+          XML
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_bg"/>
+              <foreground android:drawable="@drawable/ic_launcher_fg"/>
+          </adaptive-icon>
+          XML
+
+      - name: Baixar nucleo snes9x (libretro)
+        run: |
+          for abi in arm64-v8a armeabi-v7a; do
+            mkdir -p app/src/main/jniLibs/$abi
+            curl -fL --retry 5 --retry-delay 3 -o core_$abi.zip \
+              "https://buildbot.libretro.com/nightly/android/latest/$abi/snes9x_libretro_android.so.zip"
+            unzip -o core_$abi.zip -d core_$abi
+            cp core_$abi/snes9x_libretro_android.so app/src/main/jniLibs/$abi/libsnes9x_libretro_android.so
+          done
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Compilar (release)
+        run: gradle assembleRelease -Pvcode=${{ github.run_number }} --no-daemon
+
+      - name: Renomear APK
+        run: cp app/build/outputs/apk/release/app-release.apk UMK3-v${{ github.run_number }}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UMK3-apk
+          path: UMK3-v${{ github.run_number }}.apk
+
+      - name: Publicar em Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Ultimate MK3 v${{ github.run_number }}
+          files: UMK3-v${{ github.run_number }}.apk
