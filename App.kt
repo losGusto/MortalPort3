@@ -218,6 +218,7 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
     var onSelect: ((Int) -> Unit)? = null
     var onMacro: ((IntArray) -> Unit)? = null
     var recording = false
+    var haptic = true
 
     private val glass = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -237,6 +238,13 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
     private val path2 = Path()
     private val rect = RectF()
     private val rect2 = RectF()
+    private var dpadPointer = -1
+    private var dpadActive = false
+    private var dpadKx = 0f
+    private var dpadKy = 0f
+    private var dpadDir = -1
+    private val shCache = arrayOfNulls<Shader>(base + maxCombos)
+    private val shKey = IntArray(base + maxCombos)
 
     private fun a(v: Int): Int = (v * opacity).toInt().coerceIn(0, 255)
 
@@ -271,6 +279,7 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         loadCombos(p)
         style = 2
         opacity = p.getFloat("opacity", 0.85f)
+        haptic = p.getBoolean("haptic", true)
         invalidate()
     }
 
@@ -426,6 +435,9 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
     fun releaseAll() {
         mask = 0
         lastDir = 0
+        dpadPointer = -1
+        dpadActive = false
+        dpadDir = -1
         java.util.Arrays.fill(down, false)
         onMask?.invoke(0)
         invalidate()
@@ -518,9 +530,21 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
     private fun dpadBits(i: Int, px: Float, py: Float): Int {
         val dx = px - cx[i] * width
         val dy = py - cy[i] * height
-        if (hypot(dx, dy) < hw(i) * 0.22f) return 0
+        if (hypot(dx, dy) < hw(i) * 0.22f) {
+            dpadDir = -1
+            return 0
+        }
         val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
-        val idx = ((floor((deg + 22.5) / 45.0).toInt() % 8) + 8) % 8
+        val pos = ((deg + 22.5) / 45.0 + 8.0) % 8.0
+        var idx = floor(pos).toInt() % 8
+        val f = pos - floor(pos)
+        val last = dpadDir
+        // histerese: perto da divisa entre duas direções, mantém a anterior (evita "tremer")
+        if (last >= 0 && last != idx) {
+            if (last == (idx + 7) % 8 && f < 0.22) idx = last
+            else if (last == (idx + 1) % 8 && f > 0.78) idx = last
+        }
+        dpadDir = idx
         return when (idx) {
             0 -> Pad.RIGHT
             1 -> Pad.RIGHT or Pad.DOWN
@@ -538,19 +562,40 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         val act = e.actionMasked
         val nd = BooleanArray(n)
         var m = 0
+        var dpadSeen = false
+        val dpi = Ctl.DPAD.ordinal
         if (act != MotionEvent.ACTION_CANCEL) {
             for (p in 0 until e.pointerCount) {
-                if ((act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_POINTER_UP) && p == e.actionIndex) continue
+                val pid = e.getPointerId(p)
+                if ((act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_POINTER_UP) && p == e.actionIndex) {
+                    if (pid == dpadPointer) dpadPointer = -1
+                    continue
+                }
                 val px = e.getX(p)
                 val py = e.getY(p)
+                if (pid == dpadPointer || (dpadPointer == -1 && hit(dpi, px, py))) {
+                    // este dedo é do D-pad: segue valendo mesmo se escorregar para fora dele
+                    dpadPointer = pid
+                    dpadSeen = true
+                    dpadKx = px
+                    dpadKy = py
+                    nd[dpi] = true
+                    m = m or dpadBits(dpi, px, py)
+                    continue
+                }
                 for (i in 0 until n) {
+                    if (i == dpi) continue
                     if (hit(i, px, py)) {
                         nd[i] = true
-                        m = if (i >= base) m or comboKeys[i - base] else if (all[i] == Ctl.DPAD) m or dpadBits(i, px, py) else m or bitOf(all[i])
+                        m = if (i >= base) m or comboKeys[i - base] else m or bitOf(all[i])
                     }
                 }
             }
+        } else {
+            dpadPointer = -1
         }
+        dpadActive = dpadSeen
+        if (!dpadSeen) dpadDir = -1
         val ff = Ctl.FF.ordinal
         val mn = Ctl.MENU.ordinal
         var buzz = false
@@ -558,7 +603,7 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         val dirNow = m and (Pad.UP or Pad.DOWN or Pad.LEFT or Pad.RIGHT)
         if (dirNow != 0 && dirNow != lastDir) buzz = true
         lastDir = dirNow
-        if (buzz) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (buzz && haptic) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         if (nd[ff] && !down[ff]) onFast?.invoke()
         if (nd[mn] && !down[mn]) onMenu?.invoke()
         for (i in base until n) {
@@ -634,6 +679,26 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
     }
 
     // ---------- desenho ----------
+    private fun radial(i: Int, x: Float, y: Float, r: Float, k: Float, c1: Int, c2: Int): Shader {
+        val key = ((((x.toInt() * 31 + y.toInt()) * 31 + r.toInt()) * 31 + c1) * 31) + c2
+        val cached = shCache[i]
+        if (cached != null && shKey[i] == key) return cached
+        val sh = RadialGradient(x - r * 0.3f, y - r * 0.4f, r * k, c1, c2, Shader.TileMode.CLAMP)
+        shCache[i] = sh
+        shKey[i] = key
+        return sh
+    }
+
+    private fun linear(i: Int, x: Float, y: Float, h: Float, c1: Int, c2: Int): Shader {
+        val key = ((((x.toInt() * 31 + y.toInt()) * 31 + h.toInt()) * 31 + c1) * 31) + c2
+        val cached = shCache[i]
+        if (cached != null && shKey[i] == key) return cached
+        val sh = LinearGradient(x, y - h, x, y + h, c1, c2, Shader.TileMode.CLAMP)
+        shCache[i] = sh
+        shKey[i] = key
+        return sh
+    }
+
     private fun drawPsSymbol(cv: Canvas, c: Ctl, x: Float, y: Float, r: Float, color: Int) {
         chev.color = color
         chev.alpha = a(255)
@@ -672,7 +737,7 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         val c1 = if (on) Color.argb(a(200), Color.red(acc), Color.green(acc), Color.blue(acc))
         else Color.argb(a(85), 255, 255, 255)
         val c2 = Color.argb(a(if (on) 170 else 135), 10, 10, 18)
-        glass.shader = RadialGradient(x - r * 0.3f, y - r * 0.4f, r * 1.45f, c1, c2, Shader.TileMode.CLAMP)
+        glass.shader = radial(i, x, y, r, 1.45f, c1, c2)
         cv.drawCircle(x, y, r, glass)
         glass.shader = null
         rim.color = acc
@@ -703,11 +768,10 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
                 cv.drawRoundRect(rect2, h * 1.3f, h * 1.3f, glow)
             }
         }
-        glass.shader = LinearGradient(
-            x, y - h, x, y + h,
+        glass.shader = linear(
+            i, x, y, h,
             Color.argb(a(if (on) 160 else 85), 255, 255, 255),
-            Color.argb(a(if (on) 120 else 135), 10, 10, 18),
-            Shader.TileMode.CLAMP
+            Color.argb(a(if (on) 120 else 135), 10, 10, 18)
         )
         cv.drawRoundRect(rect, h, h, glass)
         glass.shader = null
@@ -729,10 +793,9 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         path.addRoundRect(rect, cr, cr, Path.Direction.CW)
         rect.set(x - t, y - r, x + t, y + r)
         path.addRoundRect(rect, cr, cr, Path.Direction.CW)
-        glass.shader = RadialGradient(
-            x - r * 0.3f, y - r * 0.4f, r * 1.5f,
-            Color.argb(a(85), 255, 255, 255), Color.argb(a(135), 10, 10, 18),
-            Shader.TileMode.CLAMP
+        glass.shader = radial(
+            Ctl.DPAD.ordinal, x, y, r, 1.5f,
+            Color.argb(a(85), 255, 255, 255), Color.argb(a(135), 10, 10, 18)
         )
         cv.drawPath(path, glass)
         glass.shader = null
@@ -765,6 +828,20 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         glow.color = Color.WHITE
         glow.alpha = a(60)
         cv.drawCircle(x, y, t * 0.32f, glow)
+        if (dpadActive) {
+            var kx = dpadKx - x
+            var ky = dpadKy - y
+            val d = hypot(kx, ky)
+            val lim = r * 0.6f
+            if (d > lim) {
+                kx = kx / d * lim
+                ky = ky / d * lim
+            }
+            glow.alpha = a(70)
+            cv.drawCircle(x + kx, y + ky, t * 0.9f, glow)
+            glow.alpha = a(180)
+            cv.drawCircle(x + kx, y + ky, t * 0.5f, glow)
+        }
     }
 
     private fun drawSelection(cv: Canvas, i: Int, x: Float, y: Float) {
@@ -802,7 +879,7 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         val c1 = if (on) Color.argb(a(200), Color.red(acc), Color.green(acc), Color.blue(acc))
         else Color.argb(a(85), 255, 255, 255)
         val c2 = Color.argb(a(if (on) 170 else 135), 10, 10, 18)
-        glass.shader = RadialGradient(x - r * 0.3f, y - r * 0.4f, r * 1.45f, c1, c2, Shader.TileMode.CLAMP)
+        glass.shader = radial(i, x, y, r, 1.45f, c1, c2)
         rect.set(x - r, y - r, x + r, y + r)
         cv.drawRoundRect(rect, r * 0.5f, r * 0.5f, glass)
         glass.shader = null
@@ -1754,7 +1831,7 @@ class EditorActivity : Activity() {
         panel.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
 
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun mk2(text: String, bg: Int, stroke: Int, action: () -> Unit) {
+        fun mk2(text: String, bg: Int, stroke: Int, action: () -> Unit): Button {
             val bt = Button(this).apply {
                 this.text = text
                 isAllCaps = false
@@ -1766,10 +1843,20 @@ class EditorActivity : Activity() {
                 setOnClickListener { action() }
             }
             row2.addView(bt, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
+            return bt
         }
-        mk2("+ Criar combina\u00E7\u00E3o", 0xFF1E3A28.toInt(), 0xFF4CAF50.toInt()) { showComboChoice(cv) }
-        mk2("Excluir combina\u00E7\u00E3o", 0xFF3A1E1E.toInt(), 0xFFE57373.toInt()) {
+        mk2("+ Combo", 0xFF1E3A28.toInt(), 0xFF4CAF50.toInt()) { showComboChoice(cv) }
+        mk2("Excluir", 0xFF3A1E1E.toInt(), 0xFFE57373.toInt()) {
             if (!cv.removeSelectedCombo()) Toast.makeText(this, "Selecione uma combina\u00E7\u00E3o criada por voc\u00EA.", Toast.LENGTH_SHORT).show()
+        }
+        fun hapticLabel(): String =
+            if (Cfg.p(this).getBoolean("haptic", true)) "Vibra\u00E7\u00E3o \u2713" else "Vibra\u00E7\u00E3o \u2717"
+        val hb = mk2(hapticLabel(), 0xFF22222B.toInt(), 0xFF4A4A56.toInt()) { }
+        hb.setOnClickListener {
+            val on = !Cfg.p(this).getBoolean("haptic", true)
+            Cfg.p(this).edit().putBoolean("haptic", on).apply()
+            hb.text = hapticLabel()
+            cv.haptic = on
         }
         panel.addView(row2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
