@@ -21,7 +21,7 @@ jobs:
 
       - name: Montar projeto Android
         run: |
-          for f in settings.gradle build.gradle gradle.properties app-build.gradle AndroidManifest.xml CMakeLists.txt native-lib.cpp App.kt ic_launcher.png ic_launcher_fg.png ic_fist.png ic_burst.png umk3-release.jks; do
+          for f in settings.gradle build.gradle gradle.properties app-build.gradle AndroidManifest.xml CMakeLists.txt native-lib.cpp App.kt ic_launcher.png ic_launcher_fg.png ic_fist.png ic_burst.png ic_foot.png umk3-release.jks; do
             if [ ! -f "$f" ]; then echo "FALTA O ARQUIVO: $f"; exit 1; fi
           done
           mkdir -p app/src/main/java/com/gustavo/umk3 app/src/main/cpp
@@ -34,6 +34,7 @@ jobs:
           cp ic_launcher_fg.png app/src/main/res/drawable-nodpi/ic_launcher_fg.png
           cp ic_fist.png app/src/main/res/drawable-nodpi/ic_fist.png
           cp ic_burst.png app/src/main/res/drawable-nodpi/ic_burst.png
+          cp ic_foot.png app/src/main/res/drawable-nodpi/ic_foot.png
           cat > app/src/main/res/values/ic_colors.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
