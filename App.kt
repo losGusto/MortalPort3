@@ -705,6 +705,7 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
 
     private var iconB: Bitmap? = null
     private var iconY: Bitmap? = null
+    private var iconA: Bitmap? = null
     private var iconsTried = false
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val iconNormal = PorterDuffColorFilter(0xFFE6E6EE.toInt(), PorterDuff.Mode.SRC_IN)
@@ -721,14 +722,19 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
             iconY = BitmapFactory.decodeResource(resources, R.drawable.ic_burst)
         } catch (_: Exception) {
         }
+        try {
+            iconA = BitmapFactory.decodeResource(resources, R.drawable.ic_foot)
+        } catch (_: Exception) {
+        }
     }
 
-    // desenha o ícone do botão (B = punho, Y = soco com explosão); false = botão sem ícone
+    // desenha o ícone do botão (B = punho, Y = soco com explosão, A = pegada); false = botão sem ícone
     private fun drawIcon(cv: Canvas, ctl: Ctl, x: Float, y: Float, r: Float, on: Boolean): Boolean {
         loadIcons()
         val bm: Bitmap = (when (ctl) {
             Ctl.B -> iconB
             Ctl.Y -> iconY
+            Ctl.A -> iconA
             else -> null
         }) ?: return false
         iconPaint.colorFilter = if (on) iconPressed else iconNormal
