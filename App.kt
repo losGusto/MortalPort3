@@ -7,11 +7,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -699,6 +703,30 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         return sh
     }
 
+    private var fist: Bitmap? = null
+    private var fistTried = false
+    private val fistPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val fistNormal = PorterDuffColorFilter(0xFFE6E6EE.toInt(), PorterDuff.Mode.SRC_IN)
+    private val fistPressed = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+
+    // desenha o punho (ícone) dentro do botão; devolve false se a imagem não existir
+    private fun drawFist(cv: Canvas, x: Float, y: Float, r: Float, on: Boolean): Boolean {
+        if (!fistTried) {
+            fistTried = true
+            try {
+                fist = BitmapFactory.decodeResource(resources, R.drawable.ic_fist)
+            } catch (_: Exception) {
+            }
+        }
+        val bm = fist ?: return false
+        fistPaint.colorFilter = if (on) fistPressed else fistNormal
+        fistPaint.alpha = a(255)
+        val h = r * 0.66f
+        rect.set(x - h, y - h, x + h, y + h)
+        cv.drawBitmap(bm, null, rect, fistPaint)
+        return true
+    }
+
     private fun drawPsSymbol(cv: Canvas, c: Ctl, x: Float, y: Float, r: Float, color: Int) {
         chev.color = color
         chev.alpha = a(255)
@@ -744,6 +772,7 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         rim.alpha = a(if (on) 255 else 210)
         rim.strokeWidth = max(2f, u * 0.06f)
         cv.drawCircle(x, y, r, rim)
+        if (ctl == Ctl.B && drawFist(cv, x, y, r, on)) return
         val letter = faceLetter(ctl)
         if (letter != null) {
             txt.color = if (on) Color.WHITE else acc
