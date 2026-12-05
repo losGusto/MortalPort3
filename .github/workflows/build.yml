@@ -21,7 +21,7 @@ jobs:
 
       - name: Montar projeto Android
         run: |
-          for f in settings.gradle build.gradle gradle.properties app-build.gradle AndroidManifest.xml CMakeLists.txt native-lib.cpp App.kt ic_launcher.png ic_launcher_fg.png umk3-release.jks; do
+          for f in settings.gradle build.gradle gradle.properties app-build.gradle AndroidManifest.xml CMakeLists.txt native-lib.cpp App.kt ic_launcher.png ic_launcher_fg.png ic_fist.png umk3-release.jks; do
             if [ ! -f "$f" ]; then echo "FALTA O ARQUIVO: $f"; exit 1; fi
           done
           mkdir -p app/src/main/java/com/gustavo/umk3 app/src/main/cpp
@@ -32,6 +32,7 @@ jobs:
           mkdir -p app/src/main/res/mipmap-xxxhdpi app/src/main/res/drawable-nodpi app/src/main/res/mipmap-anydpi-v26 app/src/main/res/values
           cp ic_launcher.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
           cp ic_launcher_fg.png app/src/main/res/drawable-nodpi/ic_launcher_fg.png
+          cp ic_fist.png app/src/main/res/drawable-nodpi/ic_fist.png
           cat > app/src/main/res/values/ic_colors.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
@@ -45,6 +46,24 @@ jobs:
               <foreground android:drawable="@drawable/ic_launcher_fg"/>
           </adaptive-icon>
           XML
+
+      - name: Verificar App.kt
+        run: |
+          wc -lc App.kt
+          python3 - <<'PY'
+          import re, sys
+          s = open('App.kt', encoding='utf-8').read()
+          t = re.sub(r'"(\\.|[^"\\])*"', '""', s)
+          t = re.sub(r'//.*', '', t)
+          for a, b in ('{}', '()', '[]'):
+              if t.count(a) != t.count(b):
+                  print('ERRO: App.kt veio incompleto ou alterado (' + a + b + ' desbalanceado). Envie o arquivo App.kt inteiro de novo.')
+                  sys.exit(1)
+          if 'class EditorActivity' not in s or not s.rstrip().endswith('}'):
+              print('ERRO: App.kt cortado no final. Envie o arquivo inteiro de novo.')
+              sys.exit(1)
+          print('App.kt ok')
+          PY
 
       - name: Baixar nucleo snes9x (libretro)
         run: |
