@@ -703,27 +703,39 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         return sh
     }
 
-    private var fist: Bitmap? = null
-    private var fistTried = false
-    private val fistPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val fistNormal = PorterDuffColorFilter(0xFFE6E6EE.toInt(), PorterDuff.Mode.SRC_IN)
-    private val fistPressed = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+    private var iconB: Bitmap? = null
+    private var iconY: Bitmap? = null
+    private var iconsTried = false
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val iconNormal = PorterDuffColorFilter(0xFFE6E6EE.toInt(), PorterDuff.Mode.SRC_IN)
+    private val iconPressed = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
 
-    // desenha o punho (ícone) dentro do botão; devolve false se a imagem não existir
-    private fun drawFist(cv: Canvas, x: Float, y: Float, r: Float, on: Boolean): Boolean {
-        if (!fistTried) {
-            fistTried = true
-            try {
-                fist = BitmapFactory.decodeResource(resources, R.drawable.ic_fist)
-            } catch (_: Exception) {
-            }
+    private fun loadIcons() {
+        if (iconsTried) return
+        iconsTried = true
+        try {
+            iconB = BitmapFactory.decodeResource(resources, R.drawable.ic_fist)
+        } catch (_: Exception) {
         }
-        val bm = fist ?: return false
-        fistPaint.colorFilter = if (on) fistPressed else fistNormal
-        fistPaint.alpha = a(255)
-        val h = r * 0.66f
+        try {
+            iconY = BitmapFactory.decodeResource(resources, R.drawable.ic_burst)
+        } catch (_: Exception) {
+        }
+    }
+
+    // desenha o ícone do botão (B = punho, Y = soco com explosão); false = botão sem ícone
+    private fun drawIcon(cv: Canvas, ctl: Ctl, x: Float, y: Float, r: Float, on: Boolean): Boolean {
+        loadIcons()
+        val bm: Bitmap = (when (ctl) {
+            Ctl.B -> iconB
+            Ctl.Y -> iconY
+            else -> null
+        }) ?: return false
+        iconPaint.colorFilter = if (on) iconPressed else iconNormal
+        iconPaint.alpha = a(255)
+        val h = if (ctl == Ctl.Y) r * 0.84f else r * 0.66f
         rect.set(x - h, y - h, x + h, y + h)
-        cv.drawBitmap(bm, null, rect, fistPaint)
+        cv.drawBitmap(bm, null, rect, iconPaint)
         return true
     }
 
@@ -772,7 +784,7 @@ class ControlsView(ctx: Context, private val edit: Boolean) : View(ctx) {
         rim.alpha = a(if (on) 255 else 210)
         rim.strokeWidth = max(2f, u * 0.06f)
         cv.drawCircle(x, y, r, rim)
-        if (ctl == Ctl.B && drawFist(cv, x, y, r, on)) return
+        if (drawIcon(cv, ctl, x, y, r, on)) return
         val letter = faceLetter(ctl)
         if (letter != null) {
             txt.color = if (on) Color.WHITE else acc
